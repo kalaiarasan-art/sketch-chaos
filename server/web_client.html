@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<title>SketchChaos Web Join</title>
+<style>
+  :root { --bg:#0E1120; --card:#161B31; --accent:#FF5C77; --cyan:#2EE6D6; --gold:#FFC847; --text:#F5F7FF; --muted:#97A2C4; }
+  * { box-sizing:border-box; margin:0; padding:0; font-family:system-ui,-apple-system,sans-serif; }
+  body { background:var(--bg); color:var(--text); min-height:100vh; display:flex; flex-direction:column; align-items:center; padding:12px; }
+  h1 { font-size:1.5rem; margin:6px 0; background:linear-gradient(90deg,var(--accent),var(--gold),var(--cyan)); -webkit-background-clip:text; color:transparent; }
+  .card { width:100%; max-width:520px; background:var(--card); border:1px solid #2A3358; border-radius:18px; padding:14px; margin:8px 0; }
+  input, select, button { width:100%; padding:12px; border-radius:12px; border:1px solid #2E3861; background:#0F1426; color:var(--text); font-size:1rem; margin:6px 0; }
+  button { background:linear-gradient(135deg,var(--accent),#FF8C42); border:none; font-weight:700; cursor:pointer; }
+  button.sec { background:#232C50; }
+  canvas { width:100%; aspect-ratio:4/3; background:#fff; border-radius:14px; touch-action:none; display:block; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .row > * { flex:1; }
+  .pill { background:#232C50; padding:6px 10px; border-radius:999px; font-size:.85rem; }
+  #chat { max-height:130px; overflow-y:auto; font-size:.9rem; margin:6px 0; display:flex; flex-direction:column; gap:4px; }
+  .hidden { display:none !important; }
+  .colors { display:flex; gap:6px; margin:8px 0; flex-wrap:wrap; }
+  .sw { width:26px; height:26px; border-radius:50%; border:2px solid #fff3; cursor:pointer; }
+  .sys { color:var(--gold); font-weight:600; }
+</style>
+</head>
+<body>
+<h1>🎨 SketchChaos</h1>
+<p style="color:var(--muted);font-size:.85rem;margin-bottom:6px">Free Browser Companion — Join any APK Host or Free Server</p>
+
+<div id="joinView" class="card">
+  <input id="nameInput" placeholder="Your Nickname" maxlength="18" value="Guest" />
+  <input id="codeInput" placeholder="4-Letter Room Code (e.g. ABCD)" maxlength="4" style="text-transform:uppercase" />
+  <button onclick="joinRoom()">Join Room</button>
+  <button class="sec" onclick="createRoom()">Create Public Room</button>
+  <p id="err" style="color:#FF6B81;margin-top:6px;font-size:.85rem"></p>
+</div>
+
+<div id="lobbyView" class="card hidden">
+  <div class="row"><strong id="roomTitle">Room</strong><span class="pill" id="roomCodeBadge" style="text-align:center"></span></div>
+  <div id="playerList" style="margin:10px 0;display:flex;flex-wrap:wrap;gap:6px"></div>
+  <button id="startBtn" onclick="startGame()">Start Game</button>
+</div>
+
+<div id="gameView" class="card hidden">
+  <div class="row" style="margin-bottom:8px">
+    <span class="pill" id="wordDisplay" style="text-align:center;font-weight:700;letter-spacing:2px">_ _ _ _</span>
+    <span class="pill" id="timerDisplay" style="flex:0 0 68px;text-align:center">60s</span>
+  </div>
+  <canvas id="canvas" width="800" height="600"></canvas>
+  <div id="choicesBox" class="row hidden" style="margin-top:8px"></div>
+  <div id="drawTools" class="hidden">
+    <div class="colors" id="palette"></div>
+    <div class="row">
+      <input type="range" id="sizeRange" min="2" max="28" value="7" />
+      <button class="sec" style="flex:0 0 80px" onclick="send({type:'canvas_undo'})">Undo</button>
+      <button class="sec" style="flex:0 0 80px" onclick="send({type:'canvas_clear'})">Clear</button>
+    </div>
+  </div>
+  <div id="chat"></div>
+  <form class="row" onsubmit="event.preventDefault(); sendChat();">
+    <input id="chatInput" placeholder="Type guess or chat..." style="margin:0" />
+    <button style="flex:0 0 84px;margin:0" type="submit">Send</button>
+  </form>
+  <div class="row" style="margin-top:6px">
+    <button class="sec" onclick="send({type:'reaction',emoji:'🔥'})">🔥</button>
+    <button class="sec" onclick="send({type:'reaction',emoji:'😂'})">😂</button>
+    <button class="sec" onclick="send({type:'reaction',emoji:'🤯'})">🤯</button>
+    <button class="sec" onclick="send({type:'reaction',emoji:'👑'})">👑</button>
+  </div>
+</div>
+
+<script>
+const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+const ws = new WebSocket(`${wsProto}//${location.host}`);
+let myId = null, room = null, myWord = '', strokes = [], drawing = false, curColor = '#111827', curStroke = null;
+const colors = ['#111827','#FF5C77','#FF8C42','#FFC847','#3DF59A','#2EE6D6','#3B82F6','#9B6DFF','#EC4899','#8B5E3C','#FFFFFF'];
+const pal = document.getElementById('palette');
+colors.forEach(c => { const d = document.createElement('div'); d.className='sw'; d.style.background=c; d.onclick=()=>curColor=c; pal.appendChild(d); });
+
+const cv = document.getElementById('canvas'), ctx = cv.getContext('2d');
+function clearCv(){ ctx.fillStyle='#FFFFFF'; ctx.fillRect(0,0,cv.width,cv.height); }
+clearCv();
+function renderAll(){
+  clearCv();
+  for(const a of strokes){
+    if(a.tool === 'fill' && a.points && a.points.length){
+      ctx.fillStyle = colorFromInt(a.color);
+      ctx.beginPath(); ctx.arc(a.points[0].x*cv.width, a.points[0].y*cv.height, 26, 0, Math.PI*2); ctx.fill();
+      continue;
+    }
+    if(!a.points || !a.points.length) continue;
+    ctx.strokeStyle = a.tool === 'eraser' ? '#FFFFFF' : colorFromInt(a.color);
+    ctx.lineWidth = (a.size || 6) * 1.4;
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(a.points[0].x*cv.width, a.points[0].y*cv.height);
+    for(let i=1;i<a.points.length;i++) ctx.lineTo(a.points[i].x*cv.width, a.points[i].y*cv.height);
+    ctx.stroke();
+  }
+}
+function colorFromInt(val){
+  if(typeof val === 'string') return val;
+  const rgb = (val >>> 0) & 0xFFFFFF;
+  return '#' + rgb.toString(16).padStart(6,'0');
+}
+function intFromHex(hex){
+  return (0xFF000000 | parseInt(hex.replace('#',''),16)) >>> 0;
+}
+function send(m){ if(ws.readyState===1) ws.send(JSON.stringify(m)); }
+function joinRoom(){
+  send({type:'join_room', name:nameInput.value||'Guest', code:codeInput.value.toUpperCase()});
+}
+function createRoom(){
+  send({type:'create_room', name:nameInput.value||'Guest', isPublic:true, mode:'classic'});
+}
+function startGame(){ send({type:'start_game'}); }
+function sendChat(){
+  const t = chatInput.value.trim(); if(!t) return;
+  send({type:'chat', text:t}); chatInput.value='';
+}
+function addChat(text, cls=''){
+  const el = document.createElement('div'); if(cls) el.className=cls; el.textContent=text;
+  chat.appendChild(el); chat.scrollTop=chat.scrollHeight;
+}
+function updateRoom(r){
+  room = r;
+  if(r.phase === 'lobby'){
+    joinView.classList.add('hidden'); lobbyView.classList.remove('hidden'); gameView.classList.add('hidden');
+    roomTitle.textContent = r.name; roomCodeBadge.textContent = 'CODE: ' + r.code;
+    playerList.innerHTML = r.players.map(p=>`<span class="pill">${p.name} • ${p.score}</span>`).join('');
+    startBtn.classList.toggle('hidden', r.hostId !== myId);
+  } else {
+    joinView.classList.add('hidden'); lobbyView.classList.add('hidden'); gameView.classList.remove('hidden');
+    const isDrawer = r.drawerId === myId;
+    drawTools.classList.toggle('hidden', !isDrawer);
+    wordDisplay.textContent = isDrawer && myWord ? myWord.toUpperCase() : (r.hintMask || '...');
+    timerDisplay.textContent = (r.timeLeft||0) + 's';
+  }
+}
+ws.onmessage = (e)=>{
+  const m = JSON.parse(e.data);
+  if(m.type==='error') err.textContent = m.message;
+  if(m.type==='joined'){ myId=m.playerId; strokes=m.strokes||[]; updateRoom(m.room); renderAll(); }
+  if(m.type==='room_state') updateRoom(m.room);
+  if(m.type==='word_choices'){
+    choicesBox.classList.remove('hidden');
+    choicesBox.innerHTML = m.choices.map(w=>`<button onclick="chooseWord('${w.replace(/'/g,"\\'")}')">${w}</button>`).join('');
+  }
+  if(m.type==='secret_word'){ myWord = m.word; choicesBox.classList.add('hidden'); wordDisplay.textContent = myWord.toUpperCase(); }
+  if(m.type==='round_started'){ if(m.drawerId!==myId) myWord=''; choicesBox.classList.add('hidden'); strokes=[]; renderAll(); addChat(`Round ${m.roundNumber} started!`,'sys'); }
+  if(m.type==='tick'){ timerDisplay.textContent = m.timeLeft+'s'; if(m.hintMask && room && room.drawerId!==myId) wordDisplay.textContent = m.hintMask; }
+  if(m.type==='stroke_add'){ strokes.push(m.action); renderAll(); }
+  if(m.type==='stroke_update'){ const i=strokes.findIndex(s=>s.id===m.action.id); if(i>=0) strokes[i]=m.action; else strokes.push(m.action); renderAll(); }
+  if(m.type==='canvas_undo'){ strokes.pop(); renderAll(); }
+  if(m.type==='canvas_clear'){ strokes=[]; renderAll(); }
+  if(m.type==='canvas_sync'){ strokes=m.actions||[]; renderAll(); }
+  if(m.type==='correct_guess'){ addChat(`🎉 ${m.name} guessed it! (+${m.points})`,'sys'); }
+  if(m.type==='round_ended'){ addChat(`Word was: ${m.word.toUpperCase()}`,'sys'); }
+  if(m.type==='chat'){ addChat(m.system ? m.text : `${m.from}: ${m.text}`, m.system ? 'sys' : ''); }
+  if(m.type==='reaction'){ addChat(`${m.from} reacted ${m.emoji}`); }
+  if(m.type==='game_over'){ addChat(`🏆 Winner: ${m.podium[0]?.name || ''}!`,'sys'); }
+};
+function chooseWord(w){ send({type:'choose_word', word:w}); choicesBox.classList.add('hidden'); }
+function pt(e){ const r = cv.getBoundingClientRect(); const t = e.touches?e.touches[0]:e; return {x:Math.max(0,Math.min(1,(t.clientX-r.left)/r.width)), y:Math.max(0,Math.min(1,(t.clientY-r.top)/r.height))}; }
+function down(e){ if(!room || room.drawerId!==myId || room.phase!=='drawing') return; drawing=true; const p=pt(e); curStroke={id:'w_'+Date.now()+'_'+Math.random(),tool:'pen',color:intFromHex(curColor),size:Number(sizeRange.value),opacity:1,points:[p],symmetry:0,filled:false,seed:1}; strokes.push(curStroke); renderAll(); send({type:'stroke_add',action:curStroke}); }
+function move(e){ if(!drawing||!curStroke) return; e.preventDefault(); curStroke.points.push(pt(e)); renderAll(); send({type:'stroke_update',action:curStroke}); }
+function up(){ if(!drawing) return; drawing=false; if(curStroke) send({type:'stroke_update',action:curStroke}); curStroke=null; }
+cv.addEventListener('pointerdown',down); cv.addEventListener('pointermove',move); window.addEventListener('pointerup',up);
+</script>
+</body>
+</html>
