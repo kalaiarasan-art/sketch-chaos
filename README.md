@@ -3,7 +3,9 @@
 A **100% free** online & local multiplayer drawing-and-guessing game for Android (Flutter APK + zero-cost Node.js WebSocket server + built-in phone Wi-Fi/Hotspot hosting).
 
 ## 📲 Download APK
-Grab the latest **`SketchChaos-v1.0.apk`** directly from the **[Releases page](https://github.com/kalaiarasan-art/sketch-chaos/releases/latest)** and install it on any Android phone!
+- **[Download SketchChaos-v1.0-arm64.apk (17.9 MB)](https://github.com/kalaiarasan-art/sketch-chaos/raw/main/releases/SketchChaos-v1.0-arm64.apk)** *(recommended for all modern Android phones)*
+- Tap the link on your Android phone to download, then open the APK and allow *Install unknown apps* if prompted.
+- Pushing any `v*` tag also auto-builds universal + split APKs via GitHub Actions!
 
 ## ✨ Key Features
 - **Multiple Game Modes**:
